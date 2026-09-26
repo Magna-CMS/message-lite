@@ -34,7 +34,7 @@ final class AttachmentsMediaSource implements MediaSource
     }
 
     /** The oversight permission, the same one thread moderation requires. */
-    public function permission(): ?string
+    public function permission(): string
     {
         return 'message-lite.threads.oversee';
     }
@@ -54,13 +54,13 @@ final class AttachmentsMediaSource implements MediaSource
      */
     public function items(int $page, int $perPage, string $search = ''): array
     {
-        return Attachment::query()
+        return array_values(Attachment::query()
             ->when($search !== '', fn ($query) => $query->where('original_name', 'like', '%'.$search.'%'))
             ->latest()
             ->forPage($page, $perPage)
             ->get()
             ->map(fn (Attachment $attachment): MediaSourceItem => new MediaSourceItem(
-                id: (string) $attachment->getKey(),
+                id: $attachment->id,
                 name: $attachment->original_name,
                 mimeType: $attachment->mime_type,
                 sizeBytes: $attachment->size_bytes,
@@ -72,6 +72,6 @@ final class AttachmentsMediaSource implements MediaSource
                 manageUrl: null,
                 thumbnailUrl: null,
             ))
-            ->all();
+            ->all());
     }
 }
