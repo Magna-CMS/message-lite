@@ -34,8 +34,14 @@ Everything else follows from that:
 | Muting | silence a thread without leaving it |
 | Delivery | polling, cursor-based |
 
-Not included, deliberately: reactions, starring, pinning, typing indicators,
-disappearing messages. This is the *lite* one.
+| Blocks | one person refusing another; enforced both ways on writing |
+| Reports | flag a message for an overseer |
+| Real time | optional broadcast of message, read-cursor and typing events |
+| Push | FCM (or any `PushChannel`) to participants' registered devices, queued |
+| Offline email | one notice per conversation per ~6 h, for people no push can reach |
+
+Not included, deliberately: reactions, starring, pinning, disappearing
+messages. This is the *lite* one.
 
 ## Using it from a host plugin
 
@@ -101,6 +107,99 @@ Reads are cursor-based: `after` asks "what has happened since I last looked",
 which is one indexed query, where "page one again" is the whole thread every few
 seconds.
 
+### Blocks, reports
+
+```
+GET    /blocks                       your block list
+POST   /blocks                       {user_id}          -> 201 (idempotent)
+DELETE /blocks/{userId}                                  -> 200 (idempotent)
+POST   /conversations/{id}/messages/{m}/report  {reason?}  -> 202
+GET    /reports                      moderation queue; needs message-lite.threads.oversee
+```
+
+A block is stored one way and enforced both ways: **neither person can write in
+any conversation that contains the other** (their `mayWrite` is false and the
+API answers 403). Reading history, unread counts and the thread list are
+untouched, and no push or email goes between the pair. Blocks narrow whatever
+the host's `DecidesParticipation` says: they can take writing away, never
+grant it. Reporting needs only the right to read the thread; you cannot report
+your own message. The first report on a message sticks.
+
+### Real time (Reverb / Echo)
+
+Set `message-lite.broadcast` to `true` and have a broadcaster configured.
+Channel: **`message-lite.conversation.{conversationId}`**, private, authorised
+by the same `mayRead` as the API. Point Echo's `authEndpoint` at
+`/api/v1/message-lite/broadcasting/auth` and send the bearer token as a header.
+Listen with a leading dot (names are custom):
+
+| Echo event | Payload |
+|---|---|
+| `.message.created` | `{message: {id, conversation_id, body, sender_id, sender_name, reply_to_id, sent_at, edited_at, attachments[]}}`, the same shape as the API |
+| `.message.edited` | `{message: {...}}` |
+| `.message.withdrawn` | `{conversation_id, message_id}` |
+| `.read.advanced` | `{conversation_id, user_id, last_read_at}` |
+| `.typing` | `{conversation_id, user_id, user_name}` |
+
+```js
+Echo.private(`message-lite.conversation.${id}`)
+    .listen('.message.created', (e) => add(e.message))
+    .listen('.typing', (e) => showTyping(e.user_name));
+```
+
+Typing: `POST /conversations/{id}/typing` (needs write access). Answers `202
+{broadcast: bool}`; `false` means throttled (default 3 s per person per
+conversation, `message-lite.typing.throttle_seconds`) or broadcasting is off.
+Nothing is stored. `.read.advanced` fires whenever a read cursor moves,
+including through polling.
+
+A host that posts through `MessageService::post()` calls
+`MessageService::publish($message)` afterwards to give the message the same
+broadcast, push and email treatment as one sent through the API.
+
+### Push
+
+```
+POST   /device-tokens   {token, platform: android|ios|web}  -> 201 (upsert on token)
+DELETE /device-tokens   {token}                              -> 200 (own tokens only)
+```
+
+Enable with `message-lite.push.enabled`. On each new message a queued job sends
+to every **other** participant's live tokens, skipping muted participants,
+blocked pairs, and anyone the host's rules say may not read the thread.
+
+`Magna\MessageLite\Contracts\PushChannel`:
+
+```php
+public function send(string $deviceToken, array $payload): PushOutcome;
+// $payload = ['conversation_id', 'message_id', 'sender_name', 'body' (trimmed to push.body_limit)]
+// PushOutcome::Delivered | Failed | InvalidToken
+```
+
+Default binding is `FcmPushChannel` (FCM HTTP v1; the app deep-links on the
+`conversation_id` data key). Its credentials live in `MessageLitePushSettings`
+(`service_account_path`, a `#[Secret]` setting pointing at the service-account
+JSON on the server; the file is deployed by the operator, never committed).
+Bind your own `PushChannel` for APNs or a gateway.
+
+A token that fails `push.stale_after_failures` times in a row (default 5) is
+retired, as is one the push service calls invalid, immediately; a successful
+send resets the count and re-registering revives it.
+
+**Feeding tokens from another plugin.** Bind `Contracts\DeviceTokenSource`
+(`tokensFor(list<string> $userIds)` returns `user id => list<token>`, and
+`recordOutcome($token, $outcome)`) to read the registrations a host already
+keeps; the CRM does this so one device registration serves both. The default is
+this plugin's own registry.
+
+### Offline email
+
+`message-lite.email.enabled`. At most one notice per conversation per person per
+`email.window_hours` (6), to participants with no live device token and no read
+activity in the last `email.active_minutes` (15). The email names the sender
+and subject but never quotes the message. `email.action_url` may hold
+`{conversation}`. Queued.
+
 ## Decisions worth knowing about
 
 - **Withdrawal is a soft delete.** The thread reads around the gap rather than
@@ -124,8 +223,10 @@ seconds.
 - **Only your own words.** Editing or withdrawing somebody else's message is not
   a permission this plugin can grant, because there is no reading of it that is
   not putting words in their mouth.
-- **Polling, not websockets.** Magna has no broadcasting layer; adding one is a
-  core decision, and this plugin works without it.
+- **Polling first, sockets optional.** Everything works on the poll; broadcast
+  is an accelerator behind `message-lite.broadcast` (off by default) and needs a
+  broadcaster the host has set up (Reverb, Pusher). Clients should still poll
+  on reconnect: a socket drops events, the cursor does not.
 - **An attachment is authorised on its thread, and never has a URL.** Whether
   you may see a file is entirely a question of whether you may read the
   conversation it was sent in — the host's answer, through the same contract.
@@ -150,7 +251,7 @@ vendor/bin/phpstan analyse -c plugins-dev/magna-cms/message-lite/phpstan.neon.di
 vendor/bin/pest plugins-dev/magna-cms/message-lite/tests
 ```
 
-14 feature tests cover the things that would be expensive to get wrong: thread
+Feature tests cover the things that would be expensive to get wrong: thread
 identity, the unread count, the polling cursor including the shared-second case,
 participation refusals, a closed thread staying readable, withdrawal leaving
 replies intact, cross-thread replies, and the absence of a create-conversation

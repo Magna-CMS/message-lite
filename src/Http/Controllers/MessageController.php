@@ -13,6 +13,7 @@ use Magna\MessageLite\Models\Message;
 use Magna\MessageLite\Services\AttachmentService;
 use Magna\MessageLite\Services\ConversationService;
 use Magna\MessageLite\Services\MessageService;
+use Magna\MessageLite\Support\MessagePresenter;
 use Magna\MessageLite\Support\ModelId;
 use Magna\MessageLite\Support\UploadList;
 use Magna\Users\User;
@@ -69,7 +70,7 @@ final class MessageController extends Controller
 
         return response()->json([
             'data' => $messages
-                ->map(fn (Message $message): array => $this->present($message, $attachments[$message->id] ?? []))
+                ->map(fn (Message $message): array => MessagePresenter::present($message, $attachments[$message->id] ?? []))
                 ->all(),
         ]);
     }
@@ -103,8 +104,10 @@ final class MessageController extends Controller
         // which file was refused, rather than losing what they wrote.
         $this->attachments->attach($message, $files);
 
+        $this->messages->publish($message);
+
         return response()->json(
-            ['data' => $this->present($message->load('attachments'))],
+            ['data' => MessagePresenter::present($message->load('attachments'))],
             Response::HTTP_CREATED,
         );
     }
@@ -156,7 +159,7 @@ final class MessageController extends Controller
 
         $data = $request->validate(['body' => ['required', 'string', 'max:5000']]);
 
-        return response()->json(['data' => $this->present($this->messages->edit($message, $data['body']))]);
+        return response()->json(['data' => MessagePresenter::present($this->messages->edit($message, $data['body']))]);
     }
 
     public function destroy(Request $request, Conversation $conversation, Message $message): JsonResponse
@@ -167,35 +170,6 @@ final class MessageController extends Controller
         $this->messages->withdraw($message);
 
         return response()->json(['message' => 'Message withdrawn.']);
-    }
-
-    /**
-     * @param  list<Attachment>|null  $attachments  already loaded, to avoid an N+1
-     * @return array<string, mixed>
-     */
-    private function present(Message $message, ?array $attachments = null): array
-    {
-        $files = $attachments ?? $message->attachments->all();
-
-        return [
-            'id' => $message->id,
-            'body' => $message->body,
-            'sender_id' => $message->sender_user_id,
-            'sender_name' => $message->sender?->name,
-            'reply_to_id' => $message->reply_to_id,
-            'sent_at' => $message->sent_at->toIso8601String(),
-            'edited_at' => $message->edited_at?->toIso8601String(),
-            // No URL and no path: the disk has neither. What a client gets is
-            // an id to ask the download endpoint for, which re-checks who is
-            // asking every time.
-            'attachments' => array_map(fn (Attachment $file): array => [
-                'id' => $file->id,
-                'name' => $file->original_name,
-                'mime_type' => $file->mime_type,
-                'size_bytes' => $file->size_bytes,
-                'is_image' => $file->isImage(),
-            ], $files),
-        ];
     }
 
     /**

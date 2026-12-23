@@ -49,4 +49,57 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Real-time broadcast
+    |--------------------------------------------------------------------------
+    | Off by default: a site without a broadcaster (Reverb, Pusher) keeps
+    | working on polling, and nothing here is dispatched. When on, message
+    | created / edited / withdrawn, read-cursor and typing events go out on the
+    | private channel `message-lite.conversation.{id}`, authorised through the
+    | same mayRead path as the HTTP API.
+    */
+    'broadcast' => false,
+
+    /*
+    | Typing indicators are never stored. This is the minimum gap between two
+    | broadcasts from the same person in the same conversation; a faster client
+    | is answered 202 and nothing goes out.
+    */
+    'typing' => [
+        'throttle_seconds' => 3,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Push
+    |--------------------------------------------------------------------------
+    | `enabled` turns delivery on; the transport is whatever PushChannel is
+    | bound (FCM HTTP v1 by default, credentials in MessageLitePushSettings).
+    | A token that fails `stale_after_failures` times in a row stops being
+    | tried; a registration or a successful send resets the count.
+    */
+    'push' => [
+        'enabled' => false,
+        'stale_after_failures' => 5,
+        'body_limit' => 120,
+        'queue' => null,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Offline email
+    |--------------------------------------------------------------------------
+    | One notice per conversation per person per `window_hours`, only for people
+    | with no live device token and no read activity in `active_minutes`.
+    | `action_url` may hold {conversation} and is optional.
+    */
+    'email' => [
+        'enabled' => false,
+        'window_hours' => 6,
+        'active_minutes' => 15,
+        'action_url' => null,
+        'queue' => null,
+    ],
+
 ];

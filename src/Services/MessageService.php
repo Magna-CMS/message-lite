@@ -6,8 +6,12 @@ namespace Magna\MessageLite\Services;
 
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Magna\MessageLite\Events\MessageCreated;
+use Magna\MessageLite\Events\MessageEdited;
+use Magna\MessageLite\Events\MessageWithdrawn;
 use Magna\MessageLite\Models\Conversation;
 use Magna\MessageLite\Models\Message;
+use Magna\MessageLite\Support\MessagePresenter;
 use Magna\MessageLite\Support\ModelId;
 use Magna\Users\User;
 
@@ -49,6 +53,22 @@ final class MessageService
 
             return $message;
         });
+    }
+
+    /**
+     * Announce a message that is complete — attachments and all.
+     *
+     * Separate from `post()` because a message with files is not finished when
+     * its row is: the controller attaches first, then publishes, so the
+     * broadcast payload and the push both see the whole message. A host posting
+     * programmatically calls this after `post()` to give its message the same
+     * real-time, push and email treatment as one sent through the API.
+     */
+    public function publish(Message $message): void
+    {
+        $message->loadMissing('sender:id,name', 'attachments');
+
+        event(new MessageCreated($message->conversation_id, $message->id, MessagePresenter::present($message)));
     }
 
     /**
@@ -150,6 +170,9 @@ final class MessageService
         $message->edited_at = now();
         $message->save();
 
+        $message->loadMissing('sender:id,name', 'attachments');
+        event(new MessageEdited($message->conversation_id, MessagePresenter::present($message)));
+
         return $message;
     }
 
@@ -162,6 +185,8 @@ final class MessageService
     public function withdraw(Message $message): void
     {
         $message->delete();
+
+        event(new MessageWithdrawn($message->conversation_id, $message->id));
     }
 
     /**

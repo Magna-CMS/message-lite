@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Magna\MessageLite\Contracts\DecidesParticipation;
+use Magna\MessageLite\Events\ReadCursorAdvanced;
 use Magna\MessageLite\Models\Conversation;
 use Magna\MessageLite\Models\Participant;
 use Magna\MessageLite\Support\ModelId;
@@ -25,7 +26,10 @@ use Magna\Users\User;
  */
 final class ConversationService
 {
-    public function __construct(private readonly DecidesParticipation $rules) {}
+    public function __construct(
+        private readonly DecidesParticipation $rules,
+        private readonly BlockService $blocks,
+    ) {}
 
     /**
      * Find or open the thread about one thing, between these people.
@@ -117,9 +121,20 @@ final class ConversationService
         return $this->rules->mayRead($user, $conversation->loadMissing('participants'));
     }
 
+    /**
+     * The host's answer, narrowed by blocks.
+     *
+     * Blocks are applied here rather than inside a DecidesParticipation
+     * implementation so a host that binds its own rules cannot lose them by
+     * accident: its answer is asked first, and a block can only take writing
+     * away, never grant it.
+     */
     public function mayWrite(User $user, Conversation $conversation): bool
     {
-        return $this->rules->mayWrite($user, $conversation->loadMissing('participants'));
+        $conversation->loadMissing('participants');
+
+        return $this->rules->mayWrite($user, $conversation)
+            && ! $this->blocks->isBlockedInThread($user, $conversation);
     }
 
     /**
@@ -201,6 +216,8 @@ final class ConversationService
             ->where('conversation_id', $conversation->id)
             ->where('user_id', $user->getKey())
             ->update(['last_read_at' => now(), 'updated_at' => now()]);
+
+        event(new ReadCursorAdvanced($conversation->id, ModelId::require($user), now()->toIso8601String()));
     }
 
     /** Silence a thread without leaving it. */

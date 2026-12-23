@@ -28,6 +28,9 @@ use Magna\Users\User;
  * @property Carbon $sent_at
  * @property Carbon|null $edited_at
  * @property Carbon|null $deleted_at
+ * @property Carbon|null $reported_at
+ * @property string|null $reported_by_user_id
+ * @property string|null $report_reason
  * @property-read User|null $sender
  * @property-read Message|null $replyTo
  */
@@ -84,6 +87,7 @@ class Message extends Model
         return [
             'sent_at' => 'datetime',
             'edited_at' => 'datetime',
+            'reported_at' => 'datetime',
         ];
     }
 }

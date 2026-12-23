@@ -3,8 +3,12 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Route;
+use Magna\MessageLite\Http\Controllers\BlockController;
 use Magna\MessageLite\Http\Controllers\ConversationController;
+use Magna\MessageLite\Http\Controllers\DeviceTokenController;
 use Magna\MessageLite\Http\Controllers\MessageController;
+use Magna\MessageLite\Http\Controllers\RealtimeController;
+use Magna\MessageLite\Http\Controllers\ReportController;
 
 /*
 |--------------------------------------------------------------------------
@@ -52,4 +56,24 @@ Route::middleware('magna.api:management')->name('message-lite.')->group(function
         ->name('messages.update');
     Route::delete('/conversations/{conversation}/messages/{message}', [MessageController::class, 'destroy'])
         ->name('messages.destroy');
+
+    Route::post('/conversations/{conversation}/typing', [RealtimeController::class, 'typing'])
+        ->middleware('throttle:60,1')
+        ->name('typing');
+    Route::post('/conversations/{conversation}/messages/{message}/report', [ReportController::class, 'store'])
+        ->middleware('throttle:20,1')
+        ->name('messages.report');
+
+    // Echo's authEndpoint — see the README for the client configuration.
+    Route::post('/broadcasting/auth', [RealtimeController::class, 'authorizeChannel'])->name('broadcasting.auth');
+
+    Route::get('/blocks', [BlockController::class, 'index'])->name('blocks.index');
+    Route::post('/blocks', [BlockController::class, 'store'])->name('blocks.store');
+    Route::delete('/blocks/{blockedUserId}', [BlockController::class, 'destroy'])->name('blocks.destroy');
+
+    Route::post('/device-tokens', [DeviceTokenController::class, 'store'])->name('device-tokens.store');
+    Route::delete('/device-tokens', [DeviceTokenController::class, 'destroy'])->name('device-tokens.destroy');
+
+    // The moderation queue; gated on message-lite.threads.oversee.
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
 });

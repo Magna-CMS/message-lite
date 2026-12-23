@@ -1,0 +1,45 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Magna\MessageLite\Support;
+
+use Magna\MessageLite\Models\Attachment;
+use Magna\MessageLite\Models\Message;
+
+/**
+ * One message as the API and the broadcast channel both show it, so the two
+ * can never drift apart.
+ */
+final class MessagePresenter
+{
+    /**
+     * @param  list<Attachment>|null  $attachments  already loaded, to avoid an N+1
+     * @return array<string, mixed>
+     */
+    public static function present(Message $message, ?array $attachments = null): array
+    {
+        $files = $attachments ?? $message->attachments->all();
+
+        return [
+            'id' => $message->id,
+            'conversation_id' => $message->conversation_id,
+            'body' => $message->body,
+            'sender_id' => $message->sender_user_id,
+            'sender_name' => $message->sender?->name,
+            'reply_to_id' => $message->reply_to_id,
+            'sent_at' => $message->sent_at->toIso8601String(),
+            'edited_at' => $message->edited_at?->toIso8601String(),
+            // No URL and no path: the disk has neither. What a client gets is
+            // an id to ask the download endpoint for, which re-checks who is
+            // asking every time.
+            'attachments' => array_map(fn (Attachment $file): array => [
+                'id' => $file->id,
+                'name' => $file->original_name,
+                'mime_type' => $file->mime_type,
+                'size_bytes' => $file->size_bytes,
+                'is_image' => $file->isImage(),
+            ], $files),
+        ];
+    }
+}
