@@ -373,3 +373,56 @@ it('skips the email for devices, recent readers, muted threads and when off', fu
     $messages->publish($messages->post($conversation, $alice, 'muted'));
     Mail::assertNothingSent();
 });
+
+// ------------------------------------------------- context filter and CORS
+
+it('filters the thread list by context, still scoped to the caller', function (): void {
+    $alice = messageLiteUser('a@message-lite.test');
+    $bob = messageLiteUser('b@message-lite.test');
+    $carol = messageLiteUser('c@message-lite.test');
+    $context = messageLiteUser('context@message-lite.test');
+    $other = messageLiteUser('other-context@message-lite.test');
+    $service = app(ConversationService::class);
+
+    $mine = $service->open($context, [(string) $alice->getKey() => null, (string) $bob->getKey() => null]);
+    $service->open($context, [(string) $carol->getKey() => null, (string) $bob->getKey() => null]);
+    $service->open($other, [(string) $alice->getKey() => null, (string) $bob->getKey() => null]);
+
+    $query = http_build_query(['context_type' => $context->getMorphClass(), 'context_id' => (string) $context->getKey()]);
+
+    $this->getJson('/api/v1/message-lite/conversations?'.$query, messageLiteBearer($alice))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $mine->id);
+
+    // Half a context is a mistake, not a wildcard.
+    $this->getJson('/api/v1/message-lite/conversations?context_type=x', messageLiteBearer($alice))->assertStatus(422);
+    $this->getJson('/api/v1/message-lite/conversations?context_id=x', messageLiteBearer($alice))->assertStatus(422);
+});
+
+it('adds CORS headers only for listed origins and answers preflight', function (): void {
+    [, $alice] = messageLiteThread();
+    $origin = 'https://portal.example.com';
+
+    // Off by default: no behaviour change.
+    $this->getJson('/api/v1/message-lite/conversations/unread', messageLiteBearer($alice) + ['Origin' => $origin])
+        ->assertHeaderMissing('Access-Control-Allow-Origin');
+
+    config(['message-lite.cors_origins' => [$origin]]);
+
+    $this->getJson('/api/v1/message-lite/conversations/unread', messageLiteBearer($alice) + ['Origin' => $origin])
+        ->assertOk()
+        ->assertHeader('Access-Control-Allow-Origin', $origin)
+        ->assertHeader('Access-Control-Allow-Credentials', 'true');
+
+    $this->getJson('/api/v1/message-lite/conversations/unread', messageLiteBearer($alice) + ['Origin' => 'https://evil.example'])
+        ->assertHeaderMissing('Access-Control-Allow-Origin');
+
+    $this->call('OPTIONS', '/api/v1/message-lite/broadcasting/auth', server: [
+        'HTTP_ORIGIN' => $origin,
+        'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST',
+    ])
+        ->assertNoContent()
+        ->assertHeader('Access-Control-Allow-Origin', $origin)
+        ->assertHeader('Access-Control-Allow-Headers');
+});

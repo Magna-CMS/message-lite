@@ -51,6 +51,16 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Cross-origin browser clients
+    |--------------------------------------------------------------------------
+    | Origins (scheme://host[:port], exact match) allowed to call this plugin's
+    | API and /broadcasting/auth from a browser. Empty = no CORS headers at all.
+    | Applies to this plugin's routes only.
+    */
+    'cors_origins' => [],
+
+    /*
+    |--------------------------------------------------------------------------
     | Real-time broadcast
     |--------------------------------------------------------------------------
     | Off by default: a site without a broadcaster (Reverb, Pusher) keeps

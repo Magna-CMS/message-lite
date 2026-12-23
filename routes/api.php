@@ -9,6 +9,7 @@ use Magna\MessageLite\Http\Controllers\DeviceTokenController;
 use Magna\MessageLite\Http\Controllers\MessageController;
 use Magna\MessageLite\Http\Controllers\RealtimeController;
 use Magna\MessageLite\Http\Controllers\ReportController;
+use Magna\MessageLite\Http\Middleware\AllowConfiguredOrigins;
 
 /*
 |--------------------------------------------------------------------------
@@ -23,7 +24,13 @@ use Magna\MessageLite\Http\Controllers\ReportController;
 | anybody to write to anybody.
 */
 
-Route::middleware('magna.api:management')->name('message-lite.')->group(function (): void {
+// CORS wraps everything, preflight included. Inert unless
+// `message-lite.cors_origins` lists the caller's origin.
+Route::middleware(AllowConfiguredOrigins::class)->group(function (): void {
+    Route::options('/{path}', fn () => response()->noContent())->where('path', '.*');
+});
+
+Route::middleware([AllowConfiguredOrigins::class, 'magna.api:management'])->name('message-lite.')->group(function (): void {
     Route::get('/conversations', [ConversationController::class, 'index'])->name('conversations.index');
 
     // Before the wildcard, or "unread" is read as a conversation id.
@@ -64,7 +71,7 @@ Route::middleware('magna.api:management')->name('message-lite.')->group(function
         ->middleware('throttle:20,1')
         ->name('messages.report');
 
-    // Echo's authEndpoint — see the README for the client configuration.
+    // Echo's authEndpoint â€” see the README for the client configuration.
     Route::post('/broadcasting/auth', [RealtimeController::class, 'authorizeChannel'])->name('broadcasting.auth');
 
     Route::get('/blocks', [BlockController::class, 'index'])->name('blocks.index');

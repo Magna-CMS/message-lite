@@ -90,7 +90,7 @@ the outside.
 Served at `/api/v1/message-lite`, bearer-token authenticated.
 
 ```
-GET    /conversations                                  your threads
+GET    /conversations[?context_type=&context_id=]      your threads
 GET    /conversations/unread                           the badge count
 GET    /conversations/{id}                             one thread's state
 POST   /conversations/{id}/read                        mark read
@@ -106,6 +106,22 @@ DELETE /conversations/{id}/messages/{message}          withdraw your own
 Reads are cursor-based: `after` asks "what has happened since I last looked",
 which is one indexed query, where "page one again" is the whole thread every few
 seconds.
+
+### Context filter and CORS
+
+`GET /conversations?context_type=...&context_id=...` narrows the list to threads
+about one thing, so a client can resolve "the conversation for this record"
+without paging. Both parameters or neither (422 otherwise). It stays
+participant-scoped: only threads the caller is in, whatever the context.
+
+Browser clients on another origin need `message-lite.cors_origins` (array of
+exact origins such as `https://portal.example.com`; default empty = no change).
+For a listed origin the plugin's routes, `/broadcasting/auth` included, answer
+preflight with 204 and send `Access-Control-Allow-Origin` echoing that origin
+(never `*`), `Allow-Credentials: true`, `Vary: Origin`, and allow the
+`Authorization`, `Content-Type`, `Accept`, `X-Requested-With` and `X-Socket-ID`
+headers. Other origins get no CORS headers. Only this plugin's routes are
+touched.
 
 ### Blocks, reports
 

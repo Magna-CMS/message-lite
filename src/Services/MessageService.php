@@ -56,7 +56,7 @@ final class MessageService
     }
 
     /**
-     * Announce a message that is complete — attachments and all.
+     * Announce a message that is complete â€” attachments and all.
      *
      * Separate from `post()` because a message with files is not finished when
      * its row is: the controller attaches first, then publishes, so the

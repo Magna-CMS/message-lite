@@ -29,9 +29,19 @@ final class ConversationController extends Controller
     {
         $user = $this->user($request);
 
-        $threads = $this->conversations->visibleTo($user)
-            ->with('participants.user:id,name')
-            ->paginate(25);
+        // Both or neither: half a context matches nothing meaningful.
+        $filter = $request->validate([
+            'context_type' => ['nullable', 'string', 'max:255', 'required_with:context_id'],
+            'context_id' => ['nullable', 'string', 'max:255', 'required_with:context_type'],
+        ]);
+
+        $query = $this->conversations->visibleTo($user)->with('participants.user:id,name');
+
+        if (isset($filter['context_type'], $filter['context_id'])) {
+            $query->where('context_type', $filter['context_type'])->where('context_id', $filter['context_id']);
+        }
+
+        $threads = $query->paginate(25);
 
         $threads->getCollection()->transform(fn (Conversation $thread): array => [
             'id' => $thread->id,
