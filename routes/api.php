@@ -7,6 +7,7 @@ use Magna\MessageLite\Http\Controllers\BlockController;
 use Magna\MessageLite\Http\Controllers\ConversationController;
 use Magna\MessageLite\Http\Controllers\DeviceTokenController;
 use Magna\MessageLite\Http\Controllers\MessageController;
+use Magna\MessageLite\Http\Controllers\PresenceController;
 use Magna\MessageLite\Http\Controllers\RealtimeController;
 use Magna\MessageLite\Http\Controllers\ReportController;
 use Magna\MessageLite\Http\Middleware\AllowConfiguredOrigins;
@@ -38,6 +39,11 @@ Route::middleware([AllowConfiguredOrigins::class, 'magna.api:management'])->name
 
     Route::get('/conversations/{conversation}', [ConversationController::class, 'show'])
         ->name('conversations.show');
+    Route::patch('/conversations/{conversation}', [ConversationController::class, 'update'])
+        ->name('conversations.update');
+    Route::post('/presence', [PresenceController::class, 'heartbeat'])->name('presence.heartbeat');
+    Route::get('/conversations/{conversation}/presence', [PresenceController::class, 'show'])
+        ->name('presence.show');
     Route::post('/conversations/{conversation}/read', [ConversationController::class, 'markRead'])
         ->name('conversations.read');
     Route::post('/conversations/{conversation}/muted', [ConversationController::class, 'setMuted'])

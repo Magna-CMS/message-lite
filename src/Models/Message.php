@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Magna\MessageLite\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -31,6 +32,11 @@ use Magna\Users\User;
  * @property Carbon|null $reported_at
  * @property string|null $reported_by_user_id
  * @property string|null $report_reason
+ * @property string|null $thread_root_id
+ * @property int $reply_count
+ * @property Carbon|null $last_reply_at
+ * @property string|null $client_id
+ * @property-read Collection<int, Mention> $mentions
  * @property-read User|null $sender
  * @property-read Message|null $replyTo
  */
@@ -74,6 +80,14 @@ class Message extends Model
         return $this->hasMany(Attachment::class, 'message_id');
     }
 
+    /**
+     * @return HasMany<Mention, $this>
+     */
+    public function mentions(): HasMany
+    {
+        return $this->hasMany(Mention::class, 'message_id');
+    }
+
     public function wasEdited(): bool
     {
         return $this->edited_at !== null;
@@ -88,6 +102,8 @@ class Message extends Model
             'sent_at' => 'datetime',
             'edited_at' => 'datetime',
             'reported_at' => 'datetime',
+            'last_reply_at' => 'datetime',
+            'reply_count' => 'integer',
         ];
     }
 }

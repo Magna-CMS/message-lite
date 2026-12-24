@@ -31,9 +31,12 @@ final class RecipientResolver
     {
         $conversation = $message->conversation()->with('participants.user')->firstOrFail();
 
+        // Being @-mentioned beats muting: that is what a mention is for.
+        $mentioned = $message->mentions()->pluck('user_id')->all();
+
         return $conversation->participants
             ->reject(fn (Participant $participant): bool => $participant->user_id === $message->sender_user_id
-                || $participant->isMuted())
+                || ($participant->isMuted() && ! in_array($participant->user_id, $mentioned, true)))
             ->filter(function (Participant $participant) use ($message, $conversation): bool {
                 $user = $participant->user;
 

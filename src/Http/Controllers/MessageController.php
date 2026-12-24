@@ -49,9 +49,15 @@ final class MessageController extends Controller
 
         $after = $request->string('after')->toString();
 
+        // Top-level messages by default; `thread={rootId}` for one thread's
+        // replies; `include_replies=1` for everything, flat.
+        $thread = $request->boolean('include_replies')
+            ? MessageService::ALL_THREADS
+            : ($request->string('thread')->toString() ?: null);
+
         $messages = $after === ''
-            ? $this->messages->latest($conversation)
-            : $this->messages->since($conversation, $after);
+            ? $this->messages->latest($conversation, thread: $thread)
+            : $this->messages->since($conversation, $after, thread: $thread);
 
         // Reading the thread is what marks it read. A separate call to say so
         // is one the client can forget to make.
@@ -81,12 +87,24 @@ final class MessageController extends Controller
 
         $files = UploadList::from($request);
 
+        // A retried post (same client_id) returns the original, not a copy.
+        $clientId = $request->string('client_id')->toString() ?: null;
+        $existing = $clientId === null ? null : $this->messages->findByClientId($conversation, $user, $clientId);
+
+        if ($existing instanceof Message) {
+            return response()->json(['data' => MessagePresenter::present($existing->load('sender:id,name', 'attachments', 'mentions'))]);
+        }
+
         $data = $request->validate([
             // A message carrying a file needs no words: "here is the invoice"
             // is a complete thought when the invoice is attached. Required
             // otherwise, or an empty post is a blank line in the thread.
             'body' => [$files === [] ? 'required' : 'nullable', 'string', 'max:5000'],
             'reply_to_id' => ['nullable', 'string'],
+            'thread_root_id' => ['nullable', 'string'],
+            'client_id' => ['nullable', 'string', 'max:64'],
+            'mentions' => ['sometimes', 'array', 'max:50'],
+            'mentions.*' => ['string'],
             'attachments' => ['sometimes', 'array'],
             'attachments.*' => ['file'],
         ]);
@@ -96,6 +114,9 @@ final class MessageController extends Controller
             $user,
             $data['body'] ?? '',
             $data['reply_to_id'] ?? null,
+            $data['thread_root_id'] ?? null,
+            array_values($data['mentions'] ?? []),
+            $clientId,
         );
 
         // After the message exists, because an attachment needs something to
@@ -107,7 +128,7 @@ final class MessageController extends Controller
         $this->messages->publish($message);
 
         return response()->json(
-            ['data' => MessagePresenter::present($message->load('attachments'))],
+            ['data' => MessagePresenter::present($message->load('attachments', 'mentions', 'sender:id,name'))],
             Response::HTTP_CREATED,
         );
     }

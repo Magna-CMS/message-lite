@@ -2,7 +2,7 @@
     "name": "magna-cms/message-lite",
     "displayName": "Message Lite",
     "description": "Plain text conversations between people, for any plugin that needs them. Threads carry an opaque context so the host decides what a conversation is about, and who may open one.",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "author": "Magna Team",
     "license": "MIT",
     "compat": {
@@ -19,6 +19,7 @@
     ],
     "uninstall": {
         "tables": [
+            "message_lite_mentions",
             "message_lite_device_tokens",
             "message_lite_blocks",
             "message_lite_attachments",

@@ -43,8 +43,17 @@ final class ConversationController extends Controller
 
         $threads = $query->paginate(25);
 
+        $ids = array_values($threads->getCollection()->map(fn (Conversation $thread): string => $thread->id)->all());
+        $unread = $this->conversations->unreadPerThread($user, $ids);
+        $mentions = $this->conversations->unreadMentionsPerThread($user, $ids);
+
         $threads->getCollection()->transform(fn (Conversation $thread): array => [
             'id' => $thread->id,
+            'kind' => $thread->kind,
+            'name' => $thread->name,
+            'topic' => $thread->topic,
+            'unread' => $unread[$thread->id] ?? 0,
+            'unread_mentions' => $mentions[$thread->id] ?? 0,
             'subject' => $thread->subject,
             'status' => $thread->status,
             'context_type' => $thread->context_type,
@@ -74,6 +83,9 @@ final class ConversationController extends Controller
         return response()->json([
             'data' => [
                 'id' => $conversation->id,
+                'kind' => $conversation->kind,
+                'name' => $conversation->name,
+                'topic' => $conversation->topic,
                 'subject' => $conversation->subject,
                 'status' => $conversation->status,
                 'context_type' => $conversation->context_type,
@@ -82,6 +94,38 @@ final class ConversationController extends Controller
                 'muted' => $conversation->participantFor($user)?->isMuted() ?? false,
             ],
         ]);
+    }
+
+    /** Rename a channel or change its topic. Needs write access. */
+    public function update(Request $request, Conversation $conversation): JsonResponse
+    {
+        $user = $this->user($request);
+
+        abort_unless(
+            $this->conversations->mayWrite($user, $conversation),
+            Response::HTTP_FORBIDDEN,
+            'That conversation is not yours to write to.',
+        );
+
+        $data = $request->validate([
+            'name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'topic' => ['sometimes', 'nullable', 'string', 'max:255'],
+        ]);
+
+        $this->conversations->updateDetails(
+            $conversation,
+            $data['name'] ?? null,
+            $data['topic'] ?? null,
+            array_key_exists('name', $data),
+            array_key_exists('topic', $data),
+        );
+
+        return response()->json(['data' => [
+            'id' => $conversation->id,
+            'kind' => $conversation->kind,
+            'name' => $conversation->name,
+            'topic' => $conversation->topic,
+        ]]);
     }
 
     public function markRead(Request $request, Conversation $conversation): JsonResponse

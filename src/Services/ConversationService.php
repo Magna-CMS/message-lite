@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Magna\MessageLite\Contracts\DecidesParticipation;
+use Magna\MessageLite\Events\ConversationUpdated;
 use Magna\MessageLite\Events\ReadCursorAdvanced;
 use Magna\MessageLite\Models\Conversation;
 use Magna\MessageLite\Models\Participant;
@@ -63,6 +64,151 @@ final class ConversationService
 
             return $conversation->fresh(['participants']) ?? $conversation;
         });
+    }
+
+    /**
+     * Find or open a named, channel-style conversation about one context.
+     *
+     * Idempotent on (context, name): calling it again returns the same channel
+     * and adds any participants not yet in it, so a host can re-run it as its
+     * membership changes. `kind` is the host's own word and only stored.
+     *
+     * @param  array<string, string|null>  $participants  user id => role
+     */
+    public function openChannel(?Model $context, string $name, array $participants, ?string $topic = null, string $kind = 'channel'): Conversation
+    {
+        return DB::transaction(function () use ($context, $name, $participants, $topic, $kind): Conversation {
+            $query = Conversation::query()->where('name', $name)->where('kind', $kind);
+
+            $context === null
+                ? $query->whereNull('context_type')
+                : $query->where('context_type', $context->getMorphClass())->where('context_id', ModelId::require($context));
+
+            $conversation = $query->first();
+
+            if (! $conversation instanceof Conversation) {
+                $conversation = new Conversation;
+                $conversation->context_type = $context?->getMorphClass();
+                $conversation->context_id = $context === null ? null : ModelId::require($context);
+                $conversation->kind = $kind;
+                $conversation->name = $name;
+                $conversation->topic = $topic;
+                $conversation->status = Conversation::STATUS_OPEN;
+                $conversation->save();
+            }
+
+            foreach ($participants as $userId => $role) {
+                $this->addParticipant($conversation, (string) $userId, $role);
+            }
+
+            return $conversation->fresh(['participants']) ?? $conversation;
+        });
+    }
+
+    /**
+     * Find or open the one direct conversation between two people (about the
+     * same context, if any). Order does not matter.
+     */
+    public function openDirect(User $first, User $second, ?Model $context = null): Conversation
+    {
+        $ids = [ModelId::require($first), ModelId::require($second)];
+
+        return DB::transaction(function () use ($ids, $context): Conversation {
+            $candidates = Conversation::query()
+                ->where('kind', 'direct')
+                ->whereHas('participants', fn (Builder $q) => $q->where('user_id', $ids[0]))
+                ->whereHas('participants', fn (Builder $q) => $q->where('user_id', $ids[1]))
+                ->with('participants')
+                ->get();
+
+            foreach ($candidates as $candidate) {
+                $sameContext = $context === null
+                    ? $candidate->context_type === null
+                    : $candidate->context_type === $context->getMorphClass() && $candidate->context_id === ModelId::require($context);
+
+                if ($sameContext && $candidate->participants->count() === 2) {
+                    return $candidate;
+                }
+            }
+
+            $conversation = new Conversation;
+            $conversation->context_type = $context?->getMorphClass();
+            $conversation->context_id = $context === null ? null : ModelId::require($context);
+            $conversation->kind = 'direct';
+            $conversation->status = Conversation::STATUS_OPEN;
+            $conversation->save();
+
+            foreach ($ids as $id) {
+                $this->addParticipant($conversation, $id);
+            }
+
+            return $conversation->fresh(['participants']) ?? $conversation;
+        });
+    }
+
+    /** Take somebody out of a thread. History stays; their access goes. */
+    public function removeParticipant(Conversation $conversation, string $userId): void
+    {
+        Participant::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('user_id', $userId)
+            ->delete();
+    }
+
+    /** Rename or retopic a conversation. Only the given fields change. */
+    public function updateDetails(Conversation $conversation, ?string $name, ?string $topic, bool $setName, bool $setTopic): Conversation
+    {
+        if ($setName) {
+            $conversation->name = $name;
+        }
+
+        if ($setTopic) {
+            $conversation->topic = $topic;
+        }
+
+        $conversation->save();
+
+        event(new ConversationUpdated($conversation->id, $conversation->kind, $conversation->name, $conversation->topic));
+
+        return $conversation;
+    }
+
+    /**
+     * Unread @-mentions of this person, per thread. Absent means none.
+     *
+     * @param  list<string>  $conversationIds
+     * @return array<string, int>
+     */
+    public function unreadMentionsPerThread(User $user, array $conversationIds): array
+    {
+        if ($conversationIds === []) {
+            return [];
+        }
+
+        $rows = DB::table('message_lite_mentions as mn')
+            ->join('message_lite_messages as m', 'm.id', '=', 'mn.message_id')
+            ->join('message_lite_participants as p', function ($join): void {
+                $join->on('p.conversation_id', '=', 'm.conversation_id')->on('p.user_id', '=', 'mn.user_id');
+            })
+            ->where('mn.user_id', $user->getKey())
+            ->whereIn('m.conversation_id', $conversationIds)
+            ->whereNull('m.deleted_at')
+            ->where(function ($query): void {
+                $query->whereNull('p.last_read_at')->orWhereColumn('m.sent_at', '>', 'p.last_read_at');
+            })
+            ->groupBy('m.conversation_id')
+            ->selectRaw('m.conversation_id as conversation_id, COUNT(*) as total')
+            ->get();
+
+        $counts = [];
+
+        foreach ($rows as $row) {
+            if (is_string($row->conversation_id) && is_numeric($row->total)) {
+                $counts[$row->conversation_id] = (int) $row->total;
+            }
+        }
+
+        return $counts;
     }
 
     /**

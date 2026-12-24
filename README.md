@@ -107,6 +107,48 @@ Reads are cursor-based: `after` asks "what has happened since I last looked",
 which is one indexed query, where "page one again" is the whole thread every few
 seconds.
 
+### Team chat: channels, threads, mentions, presence
+
+All additive; existing clients see only new fields.
+
+**Channels and directs** are conversations with `kind`, `name` and `topic`
+(all nullable, the host's own words). A host opens them in PHP, never over HTTP:
+
+```php
+$svc = app(ConversationService::class);
+$svc->openChannel($context, 'gst-desk', [$userId => 'member'], 'GST filings'); // idempotent on (context, name)
+$svc->openDirect($userA, $userB, $context);   // one direct per pair, either order
+$svc->addParticipant($conversation, $userId); $svc->removeParticipant($conversation, $userId);
+```
+
+`GET /conversations` and `GET /conversations/{id}` now include `kind`, `name`,
+`topic`; the list adds `unread` and `unread_mentions` per thread.
+`PATCH /conversations/{id}` `{name?, topic?}` renames (write access needed) and
+broadcasts `.conversation.updated` `{conversation: {id, kind, name, topic}}`.
+
+**Threads.** `POST .../messages` accepts `thread_root_id`. Threads are flat:
+replying to a reply joins the same root; a root from another conversation is
+ignored. Messages now carry `thread_root_id`, `reply_count`, `last_reply_at`.
+`GET .../messages` returns top-level messages only; `?thread={rootId}` returns
+one thread's replies; `?include_replies=1` returns everything flat. Replies
+still arrive as `.message.created` with `thread_root_id` set. (`reply_to_id`
+remains the quote-reply, unrelated to threads.)
+
+**Mentions.** `POST .../messages` accepts `mentions: [userId, ...]`. Only other
+members of the conversation are kept. Messages carry `mentions` (user ids), so
+`.message.created` tells every client who was mentioned. A mentioned person is
+pushed (and emailed) even if they muted the conversation.
+
+**Idempotent post.** `POST .../messages` accepts `client_id` (max 64 chars).
+Repeating it for the same sender and conversation returns the original message
+with 200 instead of creating a duplicate; the first post is 201.
+
+**Presence.** `POST /presence` is a heartbeat (`{ttl_seconds}`); send one every
+~45 s while the app is open. `GET /conversations/{id}/presence` returns
+`{online: [userId, ...]}` for that conversation's members, readers only. Held in
+the cache for `message-lite.presence.ttl_seconds` (90); there is no history and
+no broadcast, so clients poll it.
+
 ### Context filter and CORS
 
 `GET /conversations?context_type=...&context_id=...` narrows the list to threads

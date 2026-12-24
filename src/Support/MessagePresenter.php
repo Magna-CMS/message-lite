@@ -28,6 +28,11 @@ final class MessagePresenter
             'sender_id' => $message->sender_user_id,
             'sender_name' => $message->sender?->name,
             'reply_to_id' => $message->reply_to_id,
+            'thread_root_id' => $message->thread_root_id,
+            'reply_count' => $message->reply_count,
+            'last_reply_at' => $message->last_reply_at?->toIso8601String(),
+            'client_id' => $message->client_id,
+            'mentions' => $message->mentions->pluck('user_id')->values()->all(),
             'sent_at' => $message->sent_at->toIso8601String(),
             'edited_at' => $message->edited_at?->toIso8601String(),
             // No URL and no path: the disk has neither. What a client gets is

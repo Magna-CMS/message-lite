@@ -27,6 +27,9 @@ use Magna\Users\User;
  * @property string|null $context_id
  * @property string|null $subject
  * @property string $status
+ * @property string|null $kind
+ * @property string|null $name
+ * @property string|null $topic
  * @property Carbon|null $last_message_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at

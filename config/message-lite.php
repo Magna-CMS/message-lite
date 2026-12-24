@@ -61,6 +61,17 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Presence
+    |--------------------------------------------------------------------------
+    | A person is "online" if they sent a heartbeat (POST /presence) within this
+    | many seconds. Held in the cache only.
+    */
+    'presence' => [
+        'ttl_seconds' => 90,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Real-time broadcast
     |--------------------------------------------------------------------------
     | Off by default: a site without a broadcaster (Reverb, Pusher) keeps

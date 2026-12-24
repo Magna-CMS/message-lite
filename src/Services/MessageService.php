@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Magna\MessageLite\Services;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Magna\MessageLite\Events\MessageCreated;
 use Magna\MessageLite\Events\MessageEdited;
 use Magna\MessageLite\Events\MessageWithdrawn;
 use Magna\MessageLite\Models\Conversation;
+use Magna\MessageLite\Models\Mention;
 use Magna\MessageLite\Models\Message;
 use Magna\MessageLite\Support\MessagePresenter;
 use Magna\MessageLite\Support\ModelId;
@@ -32,9 +35,24 @@ final class MessageService
 
     private const MAX_LIMIT = 200;
 
-    public function post(Conversation $conversation, User $sender, string $body, ?string $replyToId = null): Message
-    {
-        return DB::transaction(function () use ($conversation, $sender, $body, $replyToId): Message {
+    /** Pass as `$thread` to read top-level messages and thread replies together. */
+    public const ALL_THREADS = '*';
+
+    /**
+     * @param  string|null  $threadRootId  post as a reply inside that message's thread
+     * @param  list<string>  $mentions  user ids; anyone not in the thread is dropped
+     * @param  string|null  $clientId  the caller's own key; see `findByClientId()`
+     */
+    public function post(
+        Conversation $conversation,
+        User $sender,
+        string $body,
+        ?string $replyToId = null,
+        ?string $threadRootId = null,
+        array $mentions = [],
+        ?string $clientId = null,
+    ): Message {
+        return DB::transaction(function () use ($conversation, $sender, $body, $replyToId, $threadRootId, $mentions, $clientId): Message {
             $message = new Message;
             $message->conversation_id = $conversation->id;
             $message->sender_user_id = ModelId::require($sender);
@@ -44,7 +62,12 @@ final class MessageService
             $message->reply_to_id = $this->replyTargetIn($conversation, $replyToId);
             $message->body = $body;
             $message->sent_at = now();
+            $message->client_id = $clientId;
+            $message->thread_root_id = $this->threadRootIn($conversation, $threadRootId);
             $message->save();
+
+            $this->recordMentions($conversation, $message, $mentions);
+            $this->countThreadReply($message->thread_root_id, $message->sent_at);
 
             // Denormalised so the thread list can sort without touching the
             // messages table — the list is read far more often than it changes.
@@ -53,6 +76,21 @@ final class MessageService
 
             return $message;
         });
+    }
+
+    /**
+     * The message this sender already posted under this client key, if any.
+     *
+     * Makes a retried POST safe: a client that lost the response sends the same
+     * key again and gets the original back instead of a duplicate.
+     */
+    public function findByClientId(Conversation $conversation, User $sender, string $clientId): ?Message
+    {
+        return Message::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('sender_user_id', ModelId::require($sender))
+            ->where('client_id', $clientId)
+            ->first();
     }
 
     /**
@@ -66,7 +104,7 @@ final class MessageService
      */
     public function publish(Message $message): void
     {
-        $message->loadMissing('sender:id,name', 'attachments');
+        $message->loadMissing('sender:id,name', 'attachments', 'mentions');
 
         event(new MessageCreated($message->conversation_id, $message->id, MessagePresenter::present($message)));
     }
@@ -76,11 +114,10 @@ final class MessageService
      *
      * @return Collection<int, Message>
      */
-    public function since(Conversation $conversation, ?string $afterId, int $limit = self::DEFAULT_LIMIT): Collection
+    public function since(Conversation $conversation, ?string $afterId, int $limit = self::DEFAULT_LIMIT, ?string $thread = null): Collection
     {
-        $query = Message::query()
-            ->where('conversation_id', $conversation->id)
-            ->with('sender:id,name')
+        $query = $this->inThread(Message::query()->where('conversation_id', $conversation->id), $thread)
+            ->with('sender:id,name', 'mentions')
             ->orderBy('sent_at')
             ->orderBy('id')
             ->limit($this->cap($limit));
@@ -108,11 +145,10 @@ final class MessageService
      *
      * @return Collection<int, Message>
      */
-    public function latest(Conversation $conversation, int $limit = self::DEFAULT_LIMIT): Collection
+    public function latest(Conversation $conversation, int $limit = self::DEFAULT_LIMIT, ?string $thread = null): Collection
     {
-        return Message::query()
-            ->where('conversation_id', $conversation->id)
-            ->with('sender:id,name')
+        return $this->inThread(Message::query()->where('conversation_id', $conversation->id), $thread)
+            ->with('sender:id,name', 'mentions')
             ->orderByDesc('sent_at')
             ->orderByDesc('id')
             ->limit($this->cap($limit))
@@ -170,7 +206,7 @@ final class MessageService
         $message->edited_at = now();
         $message->save();
 
-        $message->loadMissing('sender:id,name', 'attachments');
+        $message->loadMissing('sender:id,name', 'attachments', 'mentions');
         event(new MessageEdited($message->conversation_id, MessagePresenter::present($message)));
 
         return $message;
@@ -185,6 +221,10 @@ final class MessageService
     public function withdraw(Message $message): void
     {
         $message->delete();
+
+        if ($message->thread_root_id !== null) {
+            Message::query()->whereKey($message->thread_root_id)->where('reply_count', '>', 0)->decrement('reply_count');
+        }
 
         event(new MessageWithdrawn($message->conversation_id, $message->id));
     }
@@ -208,6 +248,63 @@ final class MessageService
             ->exists();
 
         return $exists ? $replyToId : null;
+    }
+
+    /**
+     * Top-level messages by default; one thread's replies; or everything.
+     *
+     * @param  Builder<Message>  $query
+     * @return Builder<Message>
+     */
+    private function inThread(Builder $query, ?string $thread): Builder
+    {
+        return match ($thread) {
+            self::ALL_THREADS => $query,
+            null => $query->whereNull('thread_root_id'),
+            default => $query->where('thread_root_id', $thread),
+        };
+    }
+
+    /**
+     * A thread is flat: replying to a reply joins the same root, and a root
+     * from another conversation is dropped.
+     */
+    private function threadRootIn(Conversation $conversation, ?string $threadRootId): ?string
+    {
+        if ($threadRootId === null) {
+            return null;
+        }
+
+        $root = Message::query()->whereKey($threadRootId)->where('conversation_id', $conversation->id)->first();
+
+        return $root instanceof Message ? ($root->thread_root_id ?? $root->id) : null;
+    }
+
+    private function countThreadReply(?string $rootId, Carbon $at): void
+    {
+        if ($rootId === null) {
+            return;
+        }
+
+        Message::query()->whereKey($rootId)->update([
+            'reply_count' => DB::raw('reply_count + 1'),
+            'last_reply_at' => $at,
+        ]);
+    }
+
+    /**
+     * @param  list<string>  $mentions
+     */
+    private function recordMentions(Conversation $conversation, Message $message, array $mentions): void
+    {
+        /** @var list<string> $inThread */
+        $inThread = $conversation->participants()->pluck('user_id')->all();
+
+        foreach (array_unique(array_intersect($mentions, $inThread)) as $userId) {
+            if ($userId !== $message->sender_user_id) {
+                Mention::query()->create(['message_id' => $message->id, 'user_id' => $userId]);
+            }
+        }
     }
 
     private function cap(int $limit): int
