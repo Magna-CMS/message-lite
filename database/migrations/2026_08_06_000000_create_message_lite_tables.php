@@ -71,11 +71,13 @@ return new class extends Migration
                 ->constrained('message_lite_conversations')->cascadeOnDelete();
             $table->foreignUlid('sender_user_id')->constrained('users')->cascadeOnDelete();
 
-            // A reply points at another message in the same thread. Null on
-            // delete rather than cascade: losing the reply because its parent
-            // was withdrawn would take somebody's own words with it.
-            $table->foreignUlid('reply_to_id')->nullable()
-                ->constrained('message_lite_messages')->nullOnDelete();
+            // A reply points at another message in the same thread. The
+            // constraint itself is added after this table exists (below) —
+            // declaring it here emits the ALTER before the primary key is in
+            // place, and PostgreSQL rejects a foreign key whose referenced
+            // column is not yet unique ("there is no unique constraint
+            // matching given keys for referenced table").
+            $table->ulid('reply_to_id')->nullable();
 
             $table->text('body');
 
@@ -90,6 +92,13 @@ return new class extends Migration
 
             // Reads are "everything after this id", which is this index.
             $table->index(['conversation_id', 'sent_at']);
+        });
+
+        // Null on delete rather than cascade: losing the reply because its
+        // parent was withdrawn would take somebody's own words with it.
+        Schema::table('message_lite_messages', function (Blueprint $table): void {
+            $table->foreign('reply_to_id')
+                ->references('id')->on('message_lite_messages')->nullOnDelete();
         });
     }
 
