@@ -74,8 +74,17 @@ public function onOrderPlaced(Order $order): void
 | `markRead(Conversation $conversation, User $user): void` | Set the user's last read time to now. |
 | `setMuted(Conversation $conversation, User $user, bool $muted): void` | Mute or unmute for that user. |
 
-There is no method to remove a participant or reopen a closed thread. To reopen
-one, set `status` to `Conversation::STATUS_OPEN` on the model and save it.
+| `removeParticipant(Conversation $conversation, string $userId): void` | Take a person out of a thread. History stays; their access goes. |
+| `openChannel(?Model $context, string $name, array $participants, ?string $topic = null, string $kind = 'channel'): Conversation` | Find or open a named channel about a context (idempotent on context and name), adding any participants not yet in it. |
+| `openDirect(User $first, User $second, ?Model $context = null): Conversation` | Find or open the one direct conversation between two people, in either order. |
+| `updateDetails(Conversation $conversation, ?string $name, ?string $topic, bool $setName, bool $setTopic): Conversation` | Rename or retopic and broadcast `conversation.updated`. |
+| `unreadMentionsPerThread(User $user, array $conversationIds): array` | Unread @-mentions per thread id, in one query. |
+
+`mayWrite()` also applies blocks: whatever your `DecidesParticipation` answers, a
+person blocked by (or blocking) another participant cannot write.
+
+There is no method to reopen a closed thread. To reopen one, set `status` to
+`Conversation::STATUS_OPEN` on the model and save it.
 
 ## Posting and reading messages from PHP
 
@@ -83,9 +92,11 @@ one, set `status` to `Conversation::STATUS_OPEN` on the model and save it.
 
 | Method | Purpose |
 |---|---|
-| `post(Conversation $conversation, User $sender, string $body, ?string $replyToId = null): Message` | Post a message and update the thread's last message time. A reply target outside this thread is dropped. Does **not** check the participation rules — check `mayWrite()` first. |
-| `latest(Conversation $conversation, int $limit = 50): Collection` | The most recent messages, oldest first. |
-| `since(Conversation $conversation, ?string $afterId, int $limit = 50): Collection` | Messages after a given message id, oldest first. |
+| `post(Conversation $conversation, User $sender, string $body, ?string $replyToId = null, ?string $threadRootId = null, array $mentions = [], ?string $clientId = null): Message` | Post a message and update the thread's last message time. A reply target or thread root outside this conversation is dropped; mentions of non-members are dropped. Does **not** check the participation rules — check `mayWrite()` first. |
+| `publish(Message $message): void` | Announce a finished message: fires the `MessageCreated` event that drives broadcast, push and email. The API calls it after attachments are saved; call it yourself after `post()` for messages you create in PHP. |
+| `findByClientId(Conversation $conversation, User $sender, string $clientId): ?Message` | The message already posted under a client key, if any. |
+| `latest(Conversation $conversation, int $limit = 50, ?string $thread = null): Collection` | The most recent messages, oldest first. `$thread` null means top-level only; a message id means that thread's replies; `MessageService::ALL_THREADS` means everything. |
+| `since(Conversation $conversation, ?string $afterId, int $limit = 50, ?string $thread = null): Collection` | Messages after a given message id, oldest first, with the same `$thread` choice. |
 | `previewsFor(array $conversationIds): array` | The latest non-withdrawn message of each thread, keyed by conversation id, in one query. Useful for a thread list. |
 | `edit(Message $message, string $body): Message` | Change the body and stamp `edited_at`. |
 | `withdraw(Message $message): void` | Soft-delete the message. |
@@ -188,22 +199,52 @@ table; the database removes them if the user row itself is deleted.
 
 ## Events and notifications
 
-Message Lite fires no events of its own and sends no notifications. A message
-posted through the API is not announced to your plugin. If you need to notify
-people about new messages, you can:
+Message Lite fires Laravel events in the `Magna\MessageLite\Events` namespace:
+`MessageCreated`, `MessageEdited`, `MessageWithdrawn`, `ReadCursorAdvanced`,
+`ConversationUpdated` and `UserTyping`. They are broadcast on the conversation's
+private channel when `message-lite.broadcast` is on (see the
+[API reference](/docs/message-lite-api-reference)), and you can listen to them
+in PHP like any event. `MessageCreated` carries `conversationId`, `messageId` and
+the presented `message` array.
 
-- poll for them (for example, a scheduled task that checks `last_message_at` on
-  your threads — scheduled tasks need the host cron
-  `* * * * * php artisan schedule:run`); or
-- observe the `Message` model with a standard Eloquent `created` observer in
-  your plugin's `boot()`.
+`MessageCreated` also drives push and email through a queued listener, when
+`push.enabled` and `email.enabled` are on.
+
+### Push
+
+Bind your own transport and device-token source in your plugin's `register()`:
+
+```php
+$this->app->bind(\Magna\MessageLite\Contracts\PushChannel::class, YourPushChannel::class);
+$this->app->bind(\Magna\MessageLite\Contracts\DeviceTokenSource::class, YourTokens::class);
+```
+
+`PushChannel::send(string $deviceToken, array $payload): PushOutcome` delivers
+one notification; `$payload` is `conversation_id`, `message_id`, `sender_name`
+and `body`. Return `PushOutcome::Delivered`, `Failed` (counts toward retiring the
+token) or `InvalidToken` (retired at once); do not throw for ordinary delivery
+failures. The default is `FcmPushChannel` (FCM HTTP v1).
+
+`DeviceTokenSource` supplies the devices: `tokensFor(array $userIds): array`
+returns `user id => list of tokens`, and `recordOutcome(string $token,
+PushOutcome $outcome)` is called after each send. The default reads this plugin's
+own registry, filled by `POST /device-tokens`. A host that already keeps device
+registrations (for example a practice-management app) binds its own source so a
+single registration serves both.
+
+### Offline email
+
+With `email.enabled`, people with no live device token and no recent read
+activity receive one notice per conversation per `email.window_hours`. It names
+the sender and subject but never quotes the message.
 
 ## Front-end checklist
 
 - Each user needs their own management-scope user API token; see
   [API reference](/docs/message-lite-api-reference).
 - Use `may_write` from `GET /conversations/{id}` to show or hide the reply box.
-- Poll with `after`, and reload without it to pick up edits and withdrawals.
+- Poll with `after`, and reload without it to pick up edits and withdrawals; or subscribe to the channel events and keep polling as the fallback.
+- Send a `client_id` with every post so a retry cannot duplicate it.
 - Download attachments with the token attached; there are no public URLs.
 - After a 422 on posting with attachments, reload the thread — the text was
   already posted.

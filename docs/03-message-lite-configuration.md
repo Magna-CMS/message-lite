@@ -105,3 +105,42 @@ It is a storage inventory, not a viewer:
 - There are no thumbnails, no links and no delete action. Files can only be
   downloaded through the API by people who may read the conversation they were
   sent in.
+
+## Real-time, push, email, CORS and presence
+
+These settings live in the same `config/message-lite.php` and are all off or
+empty by default, so a site that sets nothing behaves exactly as before.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `broadcast` | `false` | Broadcast message, read-cursor, typing and conversation events on the private channel `message-lite.conversation.{id}`. Needs a broadcaster (Reverb, Pusher) configured in the host. |
+| `typing.throttle_seconds` | `3` | Minimum gap between two typing broadcasts from one person in one conversation. |
+| `presence.ttl_seconds` | `90` | A person counts as online if they sent a heartbeat within this many seconds. |
+| `cors_origins` | `[]` | Exact origins (for example `https://portal.example.com`) allowed to call the API from a browser. Empty means no CORS headers at all. |
+| `push.enabled` | `false` | Queue a push to the other participants' registered devices on each new message. |
+| `push.stale_after_failures` | `5` | Consecutive failures after which a device token is retired. |
+| `push.body_limit` | `120` | Maximum characters of the message body in a push. |
+| `push.queue` | `null` | Queue name for push jobs. |
+| `email.enabled` | `false` | Send an offline notification email. |
+| `email.window_hours` | `6` | At most one email per conversation per person in this window. |
+| `email.active_minutes` | `15` | People who read the conversation this recently are not emailed. |
+| `email.action_url` | `null` | Optional link in the email; `{conversation}` is replaced by the conversation id. |
+| `email.queue` | `null` | Queue name for email jobs. |
+
+### CORS
+
+For a listed origin the plugin's routes (including the broadcasting auth
+endpoint) answer preflight requests with 204 and send
+`Access-Control-Allow-Origin` echoing that origin (never `*`),
+`Access-Control-Allow-Credentials: true` and `Vary: Origin`. The allowed request
+headers are `Authorization`, `Content-Type`, `Accept`, `X-Requested-With` and
+`X-Socket-ID`. Other origins get no CORS headers, and only this plugin's routes
+are affected.
+
+### Push credentials
+
+The default push transport is Firebase Cloud Messaging (HTTP v1). Its
+credentials are held in the encrypted settings store as `MessageLitePushSettings`:
+`service_account_path` is the path, on the server, of a Google service-account
+JSON file. The file itself is deployed by the operator and is never stored in
+the database or the repository.

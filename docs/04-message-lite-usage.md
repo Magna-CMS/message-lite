@@ -85,8 +85,9 @@ Each participant has a "last read" time.
 A participant can mute and unmute a thread. Muting is recorded on the
 participant and returned with the thread as `muted: true`. It does not remove
 you from the thread and it does not change the unread count — what "muted" means
-in your interface (for example, hiding the badge for that thread or not sending
-notifications) is for the host and front end to decide.
+in your interface (for example, hiding the badge for that thread) is for the host
+and front end to decide. Push and email notifications skip muted threads, except
+for messages that @-mention the person.
 
 ## Attachments
 
@@ -103,6 +104,49 @@ notifications) is for the host and front end to decide.
 
 ## Getting new messages
 
-Message Lite does not push messages. A front end polls: it loads the thread once,
-then periodically asks for messages after the last one it has. See
-"Polling for new messages" in the [API reference](/docs/message-lite-api-reference).
+A front end can always poll: it loads the thread once, then periodically asks
+for messages after the last one it has. See "Polling for new messages" in the
+[API reference](/docs/message-lite-api-reference). When `broadcast` is enabled,
+clients can also subscribe to the conversation's private channel and receive
+events as they happen; polling remains the way to recover after a dropped
+connection.
+
+## Channels and direct messages
+
+A conversation can have a `kind` (the host's own word, such as `channel` or
+`direct`), a `name` and a `topic`. The host opens channels and directs in PHP;
+people with write access can rename a channel or change its topic through the
+API. The thread list reports `unread` and `unread_mentions` for each
+conversation.
+
+## Threads and mentions
+
+A message can be posted as a reply inside another message's thread. Threads are
+flat: replying to a reply joins the same thread. The main message list shows
+top-level messages only (each carrying `reply_count` and `last_reply_at`), and a
+thread's replies are fetched separately. This is different from `reply_to_id`,
+which only quotes another message.
+
+A message can @-mention people. Only other members of the conversation are kept.
+Mentioned people are counted in `unread_mentions`, and are notified by push and
+email even if they muted the conversation.
+
+## Blocks and reports
+
+Blocking is stored one way but applies both ways: neither person can write in
+any conversation that contains the other. Reading history, unread counts and the
+thread list are unaffected, and no push or email passes between them. A person
+can report a message (not their own); users with the
+`message-lite.threads.oversee` permission read the reports through the API.
+
+## Presence and typing
+
+A client sends a heartbeat roughly every 45 seconds while it is open and asks
+who is online in a conversation. Typing indicators are broadcast, throttled and
+never stored.
+
+## Sending the same message twice
+
+A post may carry a `client_id` of the client's choosing. If the same person
+repeats the post with the same `client_id`, the original message is returned
+instead of a duplicate, so a client can safely retry after losing a response.

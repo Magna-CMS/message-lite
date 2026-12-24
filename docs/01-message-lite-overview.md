@@ -22,11 +22,16 @@ talking — the plugin that uses it (the "host") does.
 | Read state | Each participant has a "last read" time. The API returns an unread count across all of a person's threads. |
 | Muting | A participant can mute a thread without leaving it. |
 | Attachments | Files on a message, kept on a private disk with no public URL and downloaded only through an authorised endpoint. |
-| Delivery | Polling. A client asks for messages after the last one it has seen. |
+| Channels and directs | Conversations can carry a `kind`, `name` and `topic`, so a host can offer named channels and one-to-one direct messages. |
+| Threads and mentions | Replies can be grouped under a message (a thread), and a message can @-mention people in the conversation. |
+| Blocks and reports | A person can block another (writing stops both ways) and report a message for an overseer. |
+| Presence | A cache-held heartbeat tells clients who is online. |
+| Delivery | Polling, always. Optionally real-time events over Reverb or Pusher, push notifications (FCM or your own transport) and a throttled offline email. |
 
-Not included: reactions, starring, pinning, typing indicators, disappearing
-messages, real-time push (websockets), email or other notifications, and any
-endpoint that starts a new conversation.
+Not included: reactions, starring, pinning, disappearing messages, and any
+endpoint that starts a new conversation. Real-time events, push and email exist
+but are all switched off until you enable them (see
+[Configuration](/docs/message-lite-configuration)).
 
 ## How it fits together
 
