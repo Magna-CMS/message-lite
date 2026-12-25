@@ -11,10 +11,12 @@ use Magna\MessageLite\Broadcasting\ConversationChannel;
 use Magna\MessageLite\Contracts\DecidesParticipation;
 use Magna\MessageLite\Contracts\DeviceTokenSource;
 use Magna\MessageLite\Contracts\PushChannel;
+use Magna\MessageLite\Contracts\SendsDataMessages;
 use Magna\MessageLite\Events\ConversationEvent;
 use Magna\MessageLite\Events\MessageCreated;
 use Magna\MessageLite\Listeners\QueueMessageDeliveries;
 use Magna\MessageLite\Media\AttachmentsMediaSource;
+use Magna\MessageLite\Push\DataPushService;
 use Magna\MessageLite\Push\DeviceTokenRegistry;
 use Magna\MessageLite\Push\FcmPushChannel;
 use Magna\MessageLite\Services\AttachmentService;
@@ -60,6 +62,7 @@ class MessageLitePlugin extends Plugin implements RegistersMediaSources
         $this->app->singleton(BlockService::class);
         $this->app->singleton(RecipientResolver::class);
         $this->app->singleton(DeviceTokenRegistry::class);
+        $this->app->singleton(DataPushService::class);
         $this->app->singleton(ConversationService::class);
         $this->app->singleton(MessageService::class);
         $this->app->singleton(AttachmentService::class);
@@ -76,6 +79,7 @@ class MessageLitePlugin extends Plugin implements RegistersMediaSources
         // binds its own. A host that already keeps device registrations binds
         // DeviceTokenSource to read them, and one registration serves both.
         $this->app->bindIf(PushChannel::class, FcmPushChannel::class);
+        $this->app->bindIf(SendsDataMessages::class, FcmPushChannel::class);
         $this->app->bindIf(DeviceTokenSource::class, DeviceTokenRegistry::class);
     }
 

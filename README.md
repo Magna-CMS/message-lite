@@ -277,6 +277,16 @@ A token that fails `push.stale_after_failures` times in a row (default 5) is
 retired, as is one the push service calls invalid, immediately; a successful
 send resets the count and re-registering revives it.
 
+**Silent data pushes.** For wake-up pings (a sync nudge) with no visible
+notification, call `Push\DataPushService::sendToUsers($userIds, $data,
+$collapseKey = null, $ttlSeconds = null): int` (returns devices accepted). `$data`
+is a flat map delivered as strings; `$collapseKey` lets a newer message replace
+an undelivered older one; `$ttlSeconds` bounds how long an offline device is
+held. FCM sends it high priority (Android) and as a background wake-up (iOS). It
+uses the same token source and retires gone tokens exactly like message pushes.
+The transport contract is `Contracts\SendsDataMessages::sendData()`, implemented
+by `FcmPushChannel` and bound by default; message pushes are unchanged.
+
 **Feeding tokens from another plugin.** Bind `Contracts\DeviceTokenSource`
 (`tokensFor(list<string> $userIds)` returns `user id => list<token>`, and
 `recordOutcome($token, $outcome)`) to read the registrations a host already

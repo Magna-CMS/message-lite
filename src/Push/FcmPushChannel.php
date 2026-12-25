@@ -8,6 +8,7 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Magna\MessageLite\Contracts\PushChannel;
+use Magna\MessageLite\Contracts\SendsDataMessages;
 use Throwable;
 
 /**
@@ -18,13 +19,49 @@ use Throwable;
  * that. No SDK — it is one signature and two HTTP calls, and a plugin should
  * not add a dependency for them.
  */
-final class FcmPushChannel implements PushChannel
+final class FcmPushChannel implements PushChannel, SendsDataMessages
 {
     private const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 
     private const SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
 
     public function send(string $deviceToken, array $payload): PushOutcome
+    {
+        return $this->dispatch($this->message($deviceToken, $payload));
+    }
+
+    public function sendData(string $deviceToken, array $data, ?string $collapseKey = null, ?int $ttlSeconds = null): PushOutcome
+    {
+        $android = ['priority' => 'high'];
+
+        if ($collapseKey !== null) {
+            $android['collapse_key'] = $collapseKey;
+        }
+
+        if ($ttlSeconds !== null) {
+            $android['ttl'] = max(0, $ttlSeconds).'s';
+        }
+
+        // Data values must all be strings in FCM v1. The apns block makes it a
+        // background wake-up on iOS (priority 5 is what Apple requires for it).
+        $apns = ['headers' => ['apns-priority' => '5', 'apns-push-type' => 'background'], 'payload' => ['aps' => ['content-available' => 1]]];
+
+        if ($collapseKey !== null) {
+            $apns['headers']['apns-collapse-id'] = $collapseKey;
+        }
+
+        return $this->dispatch([
+            'token' => $deviceToken,
+            'data' => array_map(fn ($value): string => (string) $value, $data),
+            'android' => $android,
+            'apns' => $apns,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $message
+     */
+    private function dispatch(array $message): PushOutcome
     {
         try {
             $account = $this->serviceAccount();
@@ -36,7 +73,7 @@ final class FcmPushChannel implements PushChannel
 
             $response = Http::withToken($access)->timeout(10)->post(
                 'https://fcm.googleapis.com/v1/projects/'.$account['project_id'].'/messages:send',
-                ['message' => $this->message($deviceToken, $payload)],
+                ['message' => $message],
             );
         } catch (Throwable) {
             return PushOutcome::Failed;
