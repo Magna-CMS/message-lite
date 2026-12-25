@@ -1,5 +1,7 @@
 # Message Lite
 
+**[Website](https://magna.jrstudios.dev) · [Documentation](https://magna.jrstudios.dev/docs)**
+
 Message Lite is a [Magna CMS](https://github.com/Magna-CMS/Magna) plugin that
 provides plain text conversations between people, for any Magna plugin that needs
 them.
