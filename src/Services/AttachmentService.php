@@ -34,6 +34,20 @@ use Magna\MessageLite\Models\Message;
  */
 final class AttachmentService
 {
+    /** Used whenever the configured allowlist is empty or malformed. */
+    public const DEFAULT_MIME_ALLOWLIST = [
+        'application/pdf',
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'image/heic',
+        'text/plain',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ];
+
     /**
      * Store files against a message.
      *
@@ -157,7 +171,7 @@ final class AttachmentService
         $mime = $this->detectedMime($file);
 
         // Checked against the sniffed type, so an extension proves nothing.
-        if ($allowed !== [] && ! in_array($mime, $allowed, true)) {
+        if (! in_array($mime, $allowed, true)) {
             throw AttachmentException::wrongType($mime, $allowed);
         }
     }
@@ -188,12 +202,11 @@ final class AttachmentService
     private function allowlist(): array
     {
         $allowed = config('message-lite.attachments.mime_allowlist', []);
+        $allowed = is_array($allowed) ? array_values(array_filter($allowed, is_string(...))) : [];
 
-        if (! is_array($allowed)) {
-            return [];
-        }
-
-        return array_values(array_filter($allowed, is_string(...)));
+        // An emptied list must never mean "accept everything": fall back to
+        // the documents-and-images default.
+        return $allowed === [] ? self::DEFAULT_MIME_ALLOWLIST : $allowed;
     }
 
     private function maxMb(): int
