@@ -92,20 +92,53 @@ There is no method to reopen a closed thread. To reopen one, set `status` to
 
 | Method | Purpose |
 |---|---|
-| `post(Conversation $conversation, User $sender, string $body, ?string $replyToId = null, ?string $threadRootId = null, array $mentions = [], ?string $clientId = null): Message` | Post a message and update the thread's last message time. A reply target or thread root outside this conversation is dropped; mentions of non-members are dropped. Does **not** check the participation rules — check `mayWrite()` first. |
+| `post(Conversation $conversation, User $sender, string $body, ?string $replyToId = null, ?string $threadRootId = null, array $mentions = [], ?string $clientId = null, ?string $kind = null, ?array $metadata = null): Message` | Post a message and update the thread's last message time. A reply target or thread root outside this conversation is dropped; mentions of non-members are dropped. Does **not** check the participation rules — check `mayWrite()` first. |
 | `publish(Message $message): void` | Announce a finished message: fires the `MessageCreated` event that drives broadcast, push and email. The API calls it after attachments are saved; call it yourself after `post()` for messages you create in PHP. |
 | `findByClientId(Conversation $conversation, User $sender, string $clientId): ?Message` | The message already posted under a client key, if any. |
 | `latest(Conversation $conversation, int $limit = 50, ?string $thread = null): Collection` | The most recent messages, oldest first. `$thread` null means top-level only; a message id means that thread's replies; `MessageService::ALL_THREADS` means everything. |
 | `since(Conversation $conversation, ?string $afterId, int $limit = 50, ?string $thread = null): Collection` | Messages after a given message id, oldest first, with the same `$thread` choice. |
 | `previewsFor(array $conversationIds): array` | The latest non-withdrawn message of each thread, keyed by conversation id, in one query. Useful for a thread list. |
+| `postSystem(Conversation $conversation, string $body, ?string $kind = null, ?array $metadata = null): Message` | Post with no sender (`sender_user_id` null). Call `publish()` afterwards. |
+| `updateMetadata(Message $message, array $metadata, bool $replace = false): Message` | Merge (or replace) the metadata and fire `MessageEdited` so open clients re-render. Does not stamp `edited_at`. |
 | `edit(Message $message, string $body): Message` | Change the body and stamp `edited_at`. |
 | `withdraw(Message $message): void` | Soft-delete the message. |
 
 Limits passed to `latest()` and `since()` are clamped between 1 and 200.
 
-A host can use these to post system messages, for example "Order shipped", on
-behalf of a user. The sender must be a real user; Message Lite has no separate
-system sender.
+### Message kinds, metadata and system messages
+
+A message may carry a host-defined `kind` (`[a-z0-9_]{1,32}`; absent is
+presented as `text`) and `metadata` (any JSON object, at most 8 KB). Message
+Lite stores and relays both and never interprets them, so a host can build
+interactive cards (an invite with Accept/Decline) and keep their state live:
+
+```php
+$card = $messages->postSystem($conversation, 'Invitation sent', 'invite', ['state' => 'pending']);
+$messages->publish($card);
+// later, when the invite is answered:
+$messages->updateMetadata($card, ['state' => 'accepted']);
+```
+
+`postSystem()` has no sender. In the API such a message shows `sender_id: null`,
+`sender_name` from `message-lite.system_sender_name` (default `System`),
+`is_system: true` and `mine: false`; unread counts include it, push and offline
+email treat it like any other message (mute, blocks and participation still
+apply), and the user-facing edit and withdraw endpoints refuse it with 403 � only
+host code can change it. Push data carries `kind` alongside `type: message`.
+
+Presented shape of a message with kind and metadata:
+
+```json
+{ "id": "...", "conversation_id": "...", "body": "Invitation sent",
+  "sender_id": null, "sender_name": "System", "is_system": true, "mine": false,
+  "kind": "invite", "metadata": { "state": "pending" },
+  "reply_to_id": null, "thread_root_id": null, "reply_count": 0, "last_reply_at": null,
+  "client_id": null, "mentions": [], "sent_at": "...", "edited_at": null, "attachments": [] }
+```
+
+`mine` appears only on system messages (always `false`); otherwise compare
+`sender_id` with your own user. `conversations.context_id` is a 64-character
+string, so a host's own keys fit.
 
 ## Attachments from PHP
 

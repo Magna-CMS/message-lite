@@ -41,7 +41,7 @@ final class RecipientResolver
                 $user = $participant->user;
 
                 return $user instanceof User
-                    && ! $this->blocks->existsBetween($message->sender_user_id, $participant->user_id)
+                    && ($message->sender_user_id === null || ! $this->blocks->existsBetween($message->sender_user_id, $participant->user_id))
                     && $this->conversations->mayRead($user, $conversation);
             })
             ->values();

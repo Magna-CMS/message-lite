@@ -51,6 +51,15 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | System sender name
+    |--------------------------------------------------------------------------
+    | Shown as `sender_name` on messages posted with no sender
+    | (MessageService::postSystem()), in the API, push and offline email.
+    */
+    'system_sender_name' => 'System',
+
+    /*
+    |--------------------------------------------------------------------------
     | Cross-origin browser clients
     |--------------------------------------------------------------------------
     | Origins (scheme://host[:port], exact match) allowed to call this plugin's

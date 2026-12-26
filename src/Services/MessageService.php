@@ -14,6 +14,7 @@ use Magna\MessageLite\Events\MessageWithdrawn;
 use Magna\MessageLite\Models\Conversation;
 use Magna\MessageLite\Models\Mention;
 use Magna\MessageLite\Models\Message;
+use Magna\MessageLite\Support\MessageMeta;
 use Magna\MessageLite\Support\MessagePresenter;
 use Magna\MessageLite\Support\ModelId;
 use Magna\Users\User;
@@ -42,6 +43,8 @@ final class MessageService
      * @param  string|null  $threadRootId  post as a reply inside that message's thread
      * @param  list<string>  $mentions  user ids; anyone not in the thread is dropped
      * @param  string|null  $clientId  the caller's own key; see `findByClientId()`
+     * @param  string|null  $kind  the host's word for what this is ("card", "invite"); null is plain text
+     * @param  array<string, mixed>|null  $metadata  the host's JSON for it, at most 8 KB
      */
     public function post(
         Conversation $conversation,
@@ -51,11 +54,72 @@ final class MessageService
         ?string $threadRootId = null,
         array $mentions = [],
         ?string $clientId = null,
+        ?string $kind = null,
+        ?array $metadata = null,
     ): Message {
-        return DB::transaction(function () use ($conversation, $sender, $body, $replyToId, $threadRootId, $mentions, $clientId): Message {
+        return $this->store($conversation, ModelId::require($sender), $body, $replyToId, $threadRootId, $mentions, $clientId, $kind, $metadata);
+    }
+
+    /**
+     * Post as the system: a message with no sender.
+     *
+     * For host-authored events and cards. Not reachable from the user-facing
+     * endpoints, which only ever edit or withdraw a message its sender wrote.
+     * Call `publish()` afterwards, as with `post()`.
+     *
+     * @param  array<string, mixed>|null  $metadata
+     */
+    public function postSystem(Conversation $conversation, string $body, ?string $kind = null, ?array $metadata = null): Message
+    {
+        return $this->store($conversation, null, $body, null, null, [], null, $kind, $metadata);
+    }
+
+    /**
+     * Change a message's metadata and tell open clients to re-render it.
+     *
+     * Merged by default (top-level keys, new values win); pass `$replace` to
+     * swap the whole document. Reuses the `MessageEdited` event, but does not
+     * stamp `edited_at`: a card changing state is not somebody editing words.
+     *
+     * @param  array<string, mixed>  $metadata
+     */
+    public function updateMetadata(Message $message, array $metadata, bool $replace = false): Message
+    {
+        $next = $replace ? $metadata : array_merge($message->metadata ?? [], $metadata);
+
+        $message->metadata = MessageMeta::metadata($next);
+        $message->save();
+
+        $message->loadMissing('sender:id,name', 'attachments', 'mentions');
+        event(new MessageEdited($message->conversation_id, MessagePresenter::present($message)));
+
+        return $message;
+    }
+
+    /**
+     * @param  list<string>  $mentions
+     * @param  array<string, mixed>|null  $metadata
+     */
+    private function store(
+        Conversation $conversation,
+        ?string $senderId,
+        string $body,
+        ?string $replyToId,
+        ?string $threadRootId,
+        array $mentions,
+        ?string $clientId,
+        ?string $kind,
+        ?array $metadata,
+    ): Message {
+        $kind = MessageMeta::kind($kind);
+        $metadata = MessageMeta::metadata($metadata);
+
+        return DB::transaction(function () use ($conversation, $senderId, $body, $replyToId, $threadRootId, $mentions, $clientId, $kind, $metadata): Message {
             $message = new Message;
             $message->conversation_id = $conversation->id;
-            $message->sender_user_id = ModelId::require($sender);
+            $message->sender_user_id = $senderId;
+            $message->kind = $kind;
+            $message->metadata = $metadata;
             // Only within this thread. A reply pointing at another
             // conversation's message would quote something the readers here
             // cannot see.

@@ -14,6 +14,7 @@ use Magna\MessageLite\Contracts\PushChannel;
 use Magna\MessageLite\Models\Message;
 use Magna\MessageLite\Models\Participant;
 use Magna\MessageLite\Services\RecipientResolver;
+use Magna\MessageLite\Support\MessagePresenter;
 
 /**
  * Pushes one message to every other participant's devices.
@@ -54,7 +55,8 @@ final class SendMessagePush implements ShouldQueue
         $payload = [
             'conversation_id' => $message->conversation_id,
             'message_id' => $message->id,
-            'sender_name' => $message->sender->name ?? '',
+            'sender_name' => $message->isSystem() ? MessagePresenter::systemName() : ($message->sender->name ?? ''),
+            'kind' => $message->kind ?? 'text',
             'body' => mb_strimwidth($message->body, 0, is_int($limit) ? $limit : 120, "\u{2026}"),
         ];
 

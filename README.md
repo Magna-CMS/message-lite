@@ -303,6 +303,13 @@ activity in the last `email.active_minutes` (15). The email names the sender
 and subject but never quotes the message. `email.action_url` may hold
 `{conversation}`. Queued.
 
+## Kinds, metadata and system messages (1.4)
+
+Messages carry an optional host-defined `kind` and JSON `metadata` (8 KB max), and
+`MessageService::postSystem()` posts with no sender. `updateMetadata()` changes a
+message's metadata and re-broadcasts it, so a card's state updates live. See
+`docs/06-message-lite-developer-integration.md` for the presented shape and rules.
+
 ## Decisions worth knowing about
 
 - **Withdrawal is a soft delete.** The thread reads around the gap rather than

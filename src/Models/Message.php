@@ -23,7 +23,9 @@ use Magna\Users\User;
  *
  * @property string $id
  * @property string $conversation_id
- * @property string $sender_user_id
+ * @property string|null $sender_user_id
+ * @property string|null $kind
+ * @property array<string, mixed>|null $metadata
  * @property string|null $reply_to_id
  * @property string $body
  * @property Carbon $sent_at
@@ -88,6 +90,11 @@ class Message extends Model
         return $this->hasMany(Mention::class, 'message_id');
     }
 
+    public function isSystem(): bool
+    {
+        return $this->sender_user_id === null;
+    }
+
     public function wasEdited(): bool
     {
         return $this->edited_at !== null;
@@ -104,6 +111,7 @@ class Message extends Model
             'reported_at' => 'datetime',
             'last_reply_at' => 'datetime',
             'reply_count' => 'integer',
+            'metadata' => 'array',
         ];
     }
 }

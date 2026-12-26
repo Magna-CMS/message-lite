@@ -83,7 +83,7 @@ final class FcmPushChannel implements PushChannel, SendsDataMessages
     }
 
     /**
-     * @param  array<string, string>  $payload
+     * @param  array<string, string>  $payload  `kind` is optional
      * @return array<string, mixed>
      */
     private function message(string $deviceToken, array $payload): array
@@ -94,6 +94,7 @@ final class FcmPushChannel implements PushChannel, SendsDataMessages
             // Data values must all be strings in FCM v1.
             'data' => [
                 'type' => 'message',
+                'kind' => $payload['kind'] ?? 'text',
                 'conversation_id' => $payload['conversation_id'],
                 'message_id' => $payload['message_id'],
                 'sender_name' => $payload['sender_name'],

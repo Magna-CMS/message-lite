@@ -272,7 +272,8 @@ it('pushes to everyone else with the documented payload', function (): void {
     // Never back to the sender, and queued work ran (sync in the suite).
     expect($fake->sent)->toHaveCount(1)
         ->and($fake->sent[0][0])->toBe('bob-phone')
-        ->and(array_keys($fake->sent[0][1]))->toBe(['conversation_id', 'message_id', 'sender_name', 'body'])
+        ->and(array_keys($fake->sent[0][1]))->toBe(['conversation_id', 'message_id', 'sender_name', 'kind', 'body'])
+        ->and($fake->sent[0][1]['kind'])->toBe('text')
         ->and($fake->sent[0][1]['conversation_id'])->toBe($conversation->id)
         ->and($fake->sent[0][1]['sender_name'])->toBe($alice->name)
         ->and(mb_strlen($fake->sent[0][1]['body']))->toBeLessThanOrEqual(120);

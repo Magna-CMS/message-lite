@@ -298,7 +298,9 @@ final class ConversationService
             ->join('message_lite_messages as m', 'm.conversation_id', '=', 'p.conversation_id')
             ->where('p.user_id', $user->getKey())
             ->whereNull('m.deleted_at')
-            ->where('m.sender_user_id', '!=', $user->getKey())
+            ->where(function ($sender) use ($user): void {
+                $sender->whereNull('m.sender_user_id')->orWhere('m.sender_user_id', '!=', $user->getKey());
+            })
             ->where(function ($query): void {
                 $query->whereNull('p.last_read_at')
                     ->orWhereColumn('m.sent_at', '>', 'p.last_read_at');
@@ -330,7 +332,9 @@ final class ConversationService
             ->where('p.user_id', $user->getKey())
             ->whereIn('p.conversation_id', $conversationIds)
             ->whereNull('m.deleted_at')
-            ->where('m.sender_user_id', '!=', $user->getKey())
+            ->where(function ($sender) use ($user): void {
+                $sender->whereNull('m.sender_user_id')->orWhere('m.sender_user_id', '!=', $user->getKey());
+            })
             ->where(function ($query): void {
                 $query->whereNull('p.last_read_at')
                     ->orWhereColumn('m.sent_at', '>', 'p.last_read_at');

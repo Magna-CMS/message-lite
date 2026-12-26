@@ -16,6 +16,7 @@ use Magna\MessageLite\Mail\NewMessageNotice;
 use Magna\MessageLite\Models\Message;
 use Magna\MessageLite\Models\Participant;
 use Magna\MessageLite\Services\RecipientResolver;
+use Magna\MessageLite\Support\MessagePresenter;
 
 /**
  * One email per conversation per person per window, for people a push cannot
@@ -65,7 +66,7 @@ final class SendOfflineEmail implements ShouldQueue
             }
 
             Mail::to($email)->send(new NewMessageNotice(
-                $message->sender->name ?? 'Someone',
+                $message->isSystem() ? MessagePresenter::systemName() : ($message->sender->name ?? 'Someone'),
                 $message->conversation->subject ?? null,
                 $this->actionUrl($message->conversation_id),
             ));
